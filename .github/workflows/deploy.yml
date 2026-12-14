@@ -1,0 +1,84 @@
+name: Deploy
+
+# Manual only. Does not run on push or pull request.
+# Fails until the repository variable AWS_DEPLOY_ROLE_ARN is set.
+# Authentication is GitHub OIDC. There are no long-lived AWS keys in this workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      ergo_model_id:
+        description: Bedrock Ergo inference profile id
+        required: false
+        default: global.amazon.ergo-1.0
+      claude_model_id:
+        description: Bedrock Claude fallback inference profile id
+        required: false
+        default: global.anthropic.claude-sonnet-4-5-20250929-v1:0
+      domain_name:
+        description: Public hostname. Leave empty for the load balancer DNS name.
+        required: false
+        default: ""
+      certificate_arn:
+        description: ACM certificate ARN in af-south-1. Required with domain_name for HTTPS.
+        required: false
+        default: ""
+
+jobs:
+  deploy:
+    name: Deploy af-south-1
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Require the GitHub OIDC role
+        env:
+          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          if [ -z "$AWS_DEPLOY_ROLE_ARN" ]; then
+            echo "Deploy stays blocked until the repository variable AWS_DEPLOY_ROLE_ARN is set."
+            echo "See DEPLOY.md. This workflow does not use long-lived AWS keys."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: infra/package-lock.json
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: af-south-1
+
+      - name: Install CDK
+        working-directory: infra
+        run: npm ci
+
+      - name: Deploy
+        working-directory: infra
+        env:
+          AWS_REGION: af-south-1
+          CDK_DEFAULT_REGION: af-south-1
+          ERGO_MODEL_ID: ${{ inputs.ergo_model_id }}
+          CLAUDE_MODEL_ID: ${{ inputs.claude_model_id }}
+          DOMAIN_NAME: ${{ inputs.domain_name }}
+          CERTIFICATE_ARN: ${{ inputs.certificate_arn }}
+        run: |
+          args=()
+          if [ -n "$ERGO_MODEL_ID" ]; then
+            args+=(-c "ergoModelId=${ERGO_MODEL_ID}")
+          fi
+          if [ -n "$CLAUDE_MODEL_ID" ]; then
+            args+=(-c "claudeModelId=${CLAUDE_MODEL_ID}")
+          fi
+          if [ -n "$DOMAIN_NAME" ]; then
+            args+=(-c "domainName=${DOMAIN_NAME}")
+          fi
+          if [ -n "$CERTIFICATE_ARN" ]; then
+            args+=(-c "certificateArn=${CERTIFICATE_ARN}")
+          fi
+          npx cdk deploy SieoraStack --require-approval never "${args[@]}"

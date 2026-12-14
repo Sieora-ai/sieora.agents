@@ -1,0 +1,227 @@
+// Sieora relational schema.
+// Local dev uses SQLite. For Postgres, change provider to "postgresql".
+// Column names match the product model. Enum-like fields are strings so the
+// same schema works on SQLite and Postgres.
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Tenant {
+  id                   String   @id @default(cuid())
+  name                 String
+  slug                 String   @unique
+  killSwitchEnabled    Boolean  @default(false) @map("kill_switch_enabled")
+  autonomyEnabled      Boolean  @default(false) @map("autonomy_enabled")
+  autonomyThresholdPct Int      @default(95) @map("autonomy_threshold_pct")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  connections     Connection[]
+  profiles        CustomerPaymentProfile[]
+  invoices        Invoice[]
+  policies        ReminderPolicy[]
+  drafts          DraftQueue[]
+  replies         ReplyEvent[]
+  audits          AuditLog[]
+  memberships     Membership[]
+  regressionCases RegressionCase[]
+
+  @@map("tenants")
+}
+
+model User {
+  id          String   @id @default(cuid())
+  email       String   @unique
+  name        String
+  createdAt   DateTime @default(now()) @map("created_at")
+  memberships Membership[]
+  sessions    Session[]
+
+  @@map("users")
+}
+
+model Membership {
+  id       String @id @default(cuid())
+  userId   String @map("user_id")
+  tenantId String @map("tenant_id")
+  role     String @default("admin")
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, tenantId])
+  @@index([tenantId])
+  @@map("memberships")
+}
+
+model Session {
+  id             String   @id @default(cuid())
+  userId         String   @map("user_id")
+  activeTenantId String   @map("active_tenant_id")
+  token          String   @unique
+  createdAt      DateTime @default(now()) @map("created_at")
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Connection {
+  id                  String    @id @default(cuid())
+  tenantId            String    @map("tenant_id")
+  provider            String
+  status              String
+  accessScope         String    @map("access_scope")
+  externalAccountName String?   @map("external_account_name")
+  oauthMeta           String    @default("{}") @map("oauth_meta")
+  lastSyncAt          DateTime? @map("last_sync_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  tenant              Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, provider])
+  @@index([tenantId])
+  @@map("connections")
+}
+
+model CustomerPaymentProfile {
+  id                  String   @id @default(cuid())
+  tenantId            String   @map("tenant_id")
+  externalCustomerId  String   @map("external_customer_id")
+  customerName        String   @map("customer_name")
+  contactEmail        String   @map("contact_email")
+  paidInvoiceCount    Int      @default(0) @map("paid_invoice_count")
+  medianDaysToPay     Float?   @map("median_days_to_pay")
+  typicalDayOfMonth   Int?     @map("typical_day_of_month")
+  slowestDaysToPay    Int?     @map("slowest_days_to_pay")
+  confidence          String   @default("low")
+  isVip               Boolean  @default(false) @map("is_vip")
+  overrideTriggerRule String?  @map("override_trigger_rule")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+  tenant              Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invoices            Invoice[]
+
+  @@unique([tenantId, externalCustomerId])
+  @@index([tenantId])
+  @@map("customer_payment_profiles")
+}
+
+model Invoice {
+  id                   String    @id @default(cuid())
+  tenantId             String    @map("tenant_id")
+  externalInvoiceId    String    @map("external_invoice_id")
+  invoiceNumber        String    @map("invoice_number")
+  customerProfileId    String    @map("customer_profile_id")
+  currency             String
+  totalAmount          Float     @map("total_amount")
+  balanceDue           Float     @map("balance_due")
+  issueDate            DateTime  @map("issue_date")
+  dueDate              DateTime  @map("due_date")
+  effectiveTriggerDate DateTime? @map("effective_trigger_date")
+  status               String
+  pauseUntil           DateTime? @map("pause_until")
+  lastRemindedAt       DateTime? @map("last_reminded_at")
+  reminderStage        Int       @default(0) @map("reminder_stage")
+  paidAt               DateTime? @map("paid_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  tenant               Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer             CustomerPaymentProfile @relation(fields: [customerProfileId], references: [id], onDelete: Cascade)
+  drafts               DraftQueue[]
+  replies              ReplyEvent[]
+
+  @@unique([tenantId, externalInvoiceId])
+  @@index([tenantId])
+  @@index([tenantId, customerProfileId])
+  @@index([tenantId, status])
+  @@map("invoices")
+}
+
+model ReminderPolicy {
+  id                          String @id @default(cuid())
+  tenantId                    String @unique @map("tenant_id")
+  stagesJson                  String @map("stages_json")
+  graceBufferBusinessDays     Int    @default(2) @map("grace_buffer_business_days")
+  minDaysBetweenInvoiceEmails Int    @default(7) @map("min_days_between_invoice_emails")
+  maxEmailsPerCustomerPerDay  Int    @default(1) @map("max_emails_per_customer_per_day")
+  defaultTemplatesJson        String @map("default_templates_json")
+  tenant                      Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("reminder_policies")
+}
+
+model DraftQueue {
+  id               String    @id @default(cuid())
+  tenantId         String    @map("tenant_id")
+  invoiceId        String    @map("invoice_id")
+  stage            Int
+  toEmail          String    @map("to_email")
+  subject          String
+  body             String
+  supervisorStatus String    @map("supervisor_status")
+  supervisorNotes  String    @default("") @map("supervisor_notes")
+  approvalStatus   String    @map("approval_status")
+  originalBody     String    @map("original_body")
+  reviewedBy       String?   @map("reviewed_by")
+  reviewedAt       DateTime? @map("reviewed_at")
+  sentAt           DateTime? @map("sent_at")
+  guardrailJson    String    @default("[]") @map("guardrail_json")
+  draftSource      String    @default("template") @map("draft_source")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  tenant           Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invoice          Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([tenantId, invoiceId])
+  @@index([tenantId, approvalStatus])
+  @@map("draft_queue")
+}
+
+model ReplyEvent {
+  id             String   @id @default(cuid())
+  tenantId       String   @map("tenant_id")
+  invoiceId      String   @map("invoice_id")
+  fromEmail      String   @map("from_email")
+  snippet        String
+  classification String
+  actionTaken    String   @map("action_taken")
+  createdAt      DateTime @default(now()) @map("created_at")
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invoice        Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([tenantId, invoiceId])
+  @@map("reply_events")
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  tenantId    String   @map("tenant_id")
+  actor       String
+  eventType   String   @map("event_type")
+  entityType  String   @map("entity_type")
+  entityId    String   @map("entity_id")
+  payloadJson String   @map("payload_json")
+  createdAt   DateTime @default(now()) @map("created_at")
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@map("audit_logs")
+}
+
+model RegressionCase {
+  id           String   @id @default(cuid())
+  tenantId     String   @map("tenant_id")
+  draftId      String   @map("draft_id")
+  originalBody String   @map("original_body")
+  editedBody   String   @map("edited_body")
+  diffJson     String   @map("diff_json")
+  createdAt    DateTime @default(now()) @map("created_at")
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("regression_cases")
+}
