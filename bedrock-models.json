@@ -1,0 +1,5 @@
+{
+  "region": "af-south-1",
+  "ergoModelId": "global.amazon.ergo-1.0",
+  "claudeModelId": "global.anthropic.claude-sonnet-4-5-20250929-v1:0"
+}

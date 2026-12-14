@@ -47,7 +47,7 @@ Pure TypeScript modules in `src/lib/engines`, covered by Vitest:
 
 - **Payment profiler** — median days-to-pay, slowest days-to-pay, and confidence (`high` at 3 or more paid invoices in 12 months, otherwise `low`). Effective trigger date is `max(due date, issue date + median days + grace business days)`. Low confidence falls back to the due date unless a customer override says otherwise. A reminder is never drafted before the customer's usual pay date unless that override is explicit.
 - **Guardrails**, in order: kill switch, invoice state, usual pay date, VIP (manual review, never auto-queued), frequency (default 7 days on the same invoice and 1 email per customer per day), capability boundary. Write-offs, credit notes, and bank payments are not actions on this path. Accounting connectors expose read methods only.
-- **Drafter and supervisor** — Anthropic or OpenAI when a key is set, otherwise a deterministic template. The supervisor checks tone, the invoice number, the amount, and blocks threats, discounts, credit notes, and bank details. A model draft that fails is replaced by the template.
+- **Drafter and supervisor** — Amazon Bedrock (Ergo, then Claude), Anthropic, or OpenAI when configured, otherwise a deterministic template. The supervisor checks tone, the invoice number, the amount, and blocks threats, discounts, credit notes, and bank details. A model draft that fails is replaced by the template.
 - **Reply triage** — proof of payment pauses 5 business days for a cash match; a dispute stops reminders; a promise pauses until the promised date plus one business day; out of office defers until the return date; unknown goes to a person. Sieora does not auto-reply.
 
 Business days skip weekends and the South African public-holiday set in `src/lib/engines/holidays.ts`. Pass a different holiday set into the engines to override it.
@@ -63,7 +63,7 @@ See `.env.example`.
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | SQLite for local dev (`file:./dev.db`, resolved from `prisma/`). Postgres URL in production. |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `LLM_PROVIDER` | Optional. Empty keys use the template drafter. Point `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL` at a zero-data-retention endpoint. |
+| `LLM_PROVIDER`, `BEDROCK_ERGO_MODEL_ID`, `BEDROCK_CLAUDE_MODEL_ID`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | Optional. `LLM_PROVIDER=bedrock` calls Amazon Bedrock with the AWS task role. Empty keys and no Bedrock provider use the template drafter. |
 | `NANGO_SECRET_KEY`, `NANGO_HOST` | Optional Nango token lookup. Sandbox connections do not need it. |
 | `QBO_*`, `GOOGLE_*`, `XERO_*`, `SAGE_*`, `MS_*` | Live OAuth. Unset, the Connect screen still offers the sandbox. |
 
@@ -73,19 +73,18 @@ Every business table has `tenant_id`. Application reads and writes go through `c
 
 ## Deploy
 
-Use Postgres. SQLite on a ephemeral disk will lose data on restart.
+Use Postgres. SQLite on an ephemeral disk will lose data on restart. The Docker image rewrites the Prisma provider to `postgresql` during build. Local `npm run dev` and CI stay on SQLite.
 
 ### Fly.io (Johannesburg)
 
 ```bash
 fly launch --no-deploy --copy-config
 fly secrets set DATABASE_URL="postgresql://..." ANTHROPIC_API_KEY="..." 
-# After switching prisma/schema.prisma to postgresql:
 fly deploy
 fly ssh console -C "npx tsx prisma/seed.ts"
 ```
 
-`fly.toml` uses region `jnb` and checks `/api/health`.
+`fly.toml` uses region `jnb` and checks `/api/health`. The image expects a Postgres `DATABASE_URL`.
 
 ### Railway
 
@@ -93,9 +92,9 @@ The included `railway.toml` builds the Dockerfile and checks `/api/health`. Set 
 
 ### AWS Cape Town (`af-south-1`)
 
-Run the container on App Runner or ECS in `af-south-1`, with RDS Postgres in the same region. Set `DATABASE_URL`, switch the Prisma provider to `postgresql`, and run `prisma db push` before traffic. Put OAuth client secrets in Secrets Manager or SSM and inject them as environment variables. The health check path is `/api/health`.
+The container runs on ECS Fargate behind an Application Load Balancer, with a scheduled Fargate worker, RDS Postgres, and Secrets Manager. App Runner is not used: it is not available in `af-south-1`, and AWS has closed it to new customers. The CDK app in `infra/` is not applied from this repository. See [DEPLOY.md](DEPLOY.md) for the account, domain, and secrets to provide before the first deploy. The health check path is `/api/health`.
 
-The Dockerfile runs `prisma db push` and then `npm start`. Seed is a separate step so a restart does not duplicate demo history.
+The web container runs `prisma db push` and then `npm start`. Seed is a separate one-off task (`seed`) so a restart does not duplicate demo history.
 
 ## Safety
 

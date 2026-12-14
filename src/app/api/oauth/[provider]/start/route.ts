@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { oauthConfig, buildAuthorizeUrl } from "@/lib/connectors/oauth";
+import { secureCookie } from "@/lib/secure-cookie";
 import { getSession } from "@/lib/session";
 import { PROVIDERS, type AccessScope, type Provider } from "@/lib/types";
 
@@ -22,7 +23,7 @@ export async function GET(request: Request, context: { params: Promise<{ provide
   jar.set("sieora_oauth", JSON.stringify({ state, provider, tenantId: session.tenant.id, scope }), {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: secureCookie(),
     path: "/",
     maxAge: 60 * 10,
   });

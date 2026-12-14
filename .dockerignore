@@ -1,6 +1,11 @@
 node_modules
 .next
 .git
+infra
+cdk.out
+.env
+.env.*
+!.env.example
 prisma/*.db
 prisma/*.db-journal
 *.log

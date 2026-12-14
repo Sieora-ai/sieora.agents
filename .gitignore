@@ -11,3 +11,4 @@ prisma/dev.db*
 tsconfig.tsbuildinfo
 .DS_Store
 coverage
+cdk.out

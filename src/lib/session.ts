@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
+import { secureCookie } from "@/lib/secure-cookie";
 
 const COOKIE = "sieora_session";
 
@@ -78,7 +79,7 @@ export async function setSessionCookie(token: string) {
   jar.set(COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: secureCookie(),
     path: "/",
     maxAge: 60 * 60 * 24 * 14,
   });
